@@ -32,6 +32,7 @@ Use the guide for your GPU and operating system. Model and feature support can d
 ## Developers and contributors
 
 - [Build or run from a source checkout](SOURCE_INSTALL.md)
+- [Build and run with the Nix flake](NIX_FLAKE.md)
 - [Docker](DOCKER.md)
 - [Contribution rules](../.github/CONTRIBUTING.md)
 - [Community benchmarks](COMMUNITY_BENCHMARKS.md) and the [standard benchmark protocol](BENCHMARK_PROTOCOL.md)
