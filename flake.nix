@@ -40,6 +40,7 @@
           portable ? true,
           enableInkling ? true,
           enableHy4 ? false,
+          enableQwen4 ? true,
           enableMonitor ? true,
         }:
         let
@@ -60,6 +61,25 @@
             srcRoot = ./.;
             version = engineVersion;
           };
+
+          strataEngineQ4Lite =
+            if enableQwen4 then
+              pkgs.callPackage ./nix/engine.nix {
+                inherit
+                  rocmEnv
+                  sourceRev
+                  rocmArchs
+                  portable
+                  enableHipBlasLt
+                  ;
+                srcRoot = ./.;
+                version = engineVersion;
+                geometry = "q4_lite";
+                enableInkling = false;
+                enableHy4 = false;
+              }
+            else
+              null;
 
           strataVision = pkgs.callPackage ./nix/vision.nix {
             inherit
@@ -89,6 +109,7 @@
             inherit
               rocmEnv
               strataEngine
+              strataEngineQ4Lite
               strataVision
               strataVisionHip
               sourceRev
@@ -97,6 +118,7 @@
               portable
               enableInkling
               enableHy4
+              enableQwen4
               ;
             srcRoot = ./.;
             version = engineVersion;
@@ -106,6 +128,7 @@
           inherit
             rocmEnv
             strataEngine
+            strataEngineQ4Lite
             strataVision
             strataVisionHip
             strataComponents
@@ -125,6 +148,7 @@
         inherit strata;
         rocm-env = strata.rocmEnv;
         strata-engine = strata.engine;
+        strata-engine-q4-lite = strata.engineQ4Lite;
         strata-vision = strata.vision;
         strata-vision-hip = strata.visionHip;
         strata-components = strata.components;
@@ -148,6 +172,25 @@
             *) echo "unexpected --version output: $ver" >&2; exit 1 ;;
           esac
           "${strata}/bin/strata" --help > /dev/null
+          geo="$("${strata.engineQ4Lite}/bin/strata" --geometry)"
+          echo "q4_lite geometry: $geo"
+          test "$geo" = "q4_lite"
+          eng_json="$(STRATA_ENGINE_BACKEND=hip "${strata}/bin/strata" components engine --output json)"
+          PYTHONPATH="${strata}/share/strata/terminal" \
+            STRATA_COMPONENTS_DIR="${strata.components}/share/strata/components" \
+            ENG_JSON="$eng_json" \
+            "${strata.pythonEnv}/bin/python3" - <<'PY'
+          import json, os
+          from strata_control import qwen4_family
+
+          data = json.loads(os.environ["ENG_JSON"])
+          shapes = {row["shape"]: row for row in data.get("shapes") or []}
+          assert "q4_lite" in shapes, f"q4_lite missing from shapes: {list(shapes)}"
+          assert shapes["q4_lite"].get("usable") is True, f"q4_lite not usable: {shapes['q4_lite']}"
+          ready = qwen4_family.tier_engine_ready("Compact", "hip")
+          assert ready is True, f"tier_engine_ready returned {ready!r}"
+          print("q4_lite check passed:", shapes["q4_lite"]["engine"]["version"])
+          PY
           touch "$out"
         '';
       };

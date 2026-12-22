@@ -6,6 +6,7 @@
   rocmPackages,
   rocmEnv,
   strataEngine,
+  strataEngineQ4Lite ? null,
   strataVision,
   strataVisionHip,
   strataComponents,
@@ -102,6 +103,7 @@ stdenvNoCC.mkDerivation {
   passthru = {
     inherit rocmEnv pythonEnv;
     engine = strataEngine;
+    engineQ4Lite = strataEngineQ4Lite;
     vision = strataVision;
     visionHip = strataVisionHip;
     components = strataComponents;

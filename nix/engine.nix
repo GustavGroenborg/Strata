@@ -14,14 +14,17 @@
   enableHipBlasLt ? rocmEnv.enableHipBlasLt,
   enableInkling ? true,
   enableHy4 ? false,
+  geometry ? null,
 }:
 
 let
   rocmStdenv = rocmPackages.rocmClangStdenv or stdenv;
   archList = lib.concatStringsSep ";" rocmArchs;
+  isShape = geometry != null;
+  shapeSlug = lib.replaceStrings [ "_" ] [ "-" ] geometry;
 in
 rocmStdenv.mkDerivation {
-  pname = "strata-engine";
+  pname = if isShape then "strata-engine-${shapeSlug}" else "strata-engine";
   inherit version;
 
   src = lib.fileset.toSource {
@@ -89,36 +92,46 @@ rocmStdenv.mkDerivation {
     "-DSTRATA_ROCM_PATH=${rocmEnv}"
     "-DSTRATA_HIP_CXX=${rocmEnv.hipCompiler}"
     "-DSTRATA_INK_HIP_EXTRA_FLAGS=-fPIC"
-    "-DSTRATA_BUILD_INKLING=${if enableInkling then "ON" else "OFF"}"
-    "-DSTRATA_BUILD_INKLING2=${if enableInkling then "ON" else "OFF"}"
-    "-DSTRATA_BUILD_HY4=${if enableHy4 then "ON" else "OFF"}"
-  ] ++ lib.optional (!enableHipBlasLt) "-DCMAKE_DISABLE_FIND_PACKAGE_hipblaslt=ON";
-
-  ninjaFlags = [
-    "strata"
-    "strata-device"
+    "-DSTRATA_BUILD_INKLING=${if (!isShape && enableInkling) then "ON" else "OFF"}"
+    "-DSTRATA_BUILD_INKLING2=${if (!isShape && enableInkling) then "ON" else "OFF"}"
+    "-DSTRATA_BUILD_HY4=${if (!isShape && enableHy4) then "ON" else "OFF"}"
   ]
-  ++ lib.optional enableInkling "strata-inkling"
-  ++ lib.optional enableHy4 "strata-hy4"
-  ++ lib.optional enableHipBlasLt "tune_hipblaslt";
+  ++ lib.optional isShape "-DSTRATA_GEOMETRY=${geometry}"
+  ++ lib.optional (!enableHipBlasLt) "-DCMAKE_DISABLE_FIND_PACKAGE_hipblaslt=ON";
+
+  ninjaFlags =
+    if isShape then
+      [ "strata" ]
+    else
+      [
+        "strata"
+        "strata-device"
+      ]
+      ++ lib.optional enableInkling "strata-inkling"
+      ++ lib.optional enableHy4 "strata-hy4"
+      ++ lib.optional enableHipBlasLt "tune_hipblaslt";
 
   installPhase = ''
     runHook preInstall
 
     mkdir -p "$out/bin"
-    install -m755 strata strata-device "$out/bin/"
-    ${lib.optionalString enableInkling ''
-      if [ -x src/inkling2/strata-inkling ]; then
-        install -m755 src/inkling2/strata-inkling "$out/bin/"
-      else
-        install -m755 strata-inkling "$out/bin/"
-      fi
-    ''}
-    ${lib.optionalString enableHy4 ''
-      install -m755 strata-hy4 "$out/bin/"
-    ''}
-    ${lib.optionalString enableHipBlasLt ''
-      install -m755 tune_hipblaslt "$out/bin/"
+    ${if isShape then ''
+      install -m755 strata "$out/bin/"
+    '' else ''
+      install -m755 strata strata-device "$out/bin/"
+      ${lib.optionalString enableInkling ''
+        if [ -x src/inkling2/strata-inkling ]; then
+          install -m755 src/inkling2/strata-inkling "$out/bin/"
+        else
+          install -m755 strata-inkling "$out/bin/"
+        fi
+      ''}
+      ${lib.optionalString enableHy4 ''
+        install -m755 strata-hy4 "$out/bin/"
+      ''}
+      ${lib.optionalString enableHipBlasLt ''
+        install -m755 tune_hipblaslt "$out/bin/"
+      ''}
     ''}
 
     runHook postInstall
@@ -137,11 +150,16 @@ rocmStdenv.mkDerivation {
       enableHipBlasLt
       enableInkling
       enableHy4
+      geometry
       ;
   };
 
   meta = {
-    description = "Strata HIP inference engine built for AMD ROCm";
+    description =
+      if isShape then
+        "Strata HIP inference engine (${geometry} geometry) built for AMD ROCm"
+      else
+        "Strata HIP inference engine built for AMD ROCm";
     platforms = [ "x86_64-linux" ];
   };
 }

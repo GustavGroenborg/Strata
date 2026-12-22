@@ -4,6 +4,7 @@
   python3,
   rocmEnv,
   strataEngine,
+  strataEngineQ4Lite ? null,
   strataVision,
   strataVisionHip,
   srcRoot,
@@ -14,7 +15,10 @@
   portable ? true,
   enableInkling ? true,
   enableHy4 ? false,
+  enableQwen4 ? (strataEngineQ4Lite != null),
 }:
+
+assert lib.assertMsg (!enableQwen4 || strataEngineQ4Lite != null) "enableQwen4 requires strataEngineQ4Lite";
 
 stdenvNoCC.mkDerivation {
   pname = "strata-components";
@@ -43,6 +47,7 @@ stdenvNoCC.mkDerivation {
     STRATA_COMP_HIPBLASLT_ON = if rocmEnv.enableHipBlasLt then "1" else "0";
     STRATA_COMP_INKLING_ON = if enableInkling then "1" else "0";
     STRATA_COMP_HY4_ON = if enableHy4 then "1" else "0";
+    STRATA_COMP_QWEN4_ON = if enableQwen4 then "1" else "0";
   };
 
   passAsFile = [ "stageScript" ];
@@ -69,6 +74,7 @@ stdenvNoCC.mkDerivation {
     hipblaslt_on = os.environ["STRATA_COMP_HIPBLASLT_ON"] == "1"
     inkling_on = os.environ["STRATA_COMP_INKLING_ON"] == "1"
     hy4_on = os.environ["STRATA_COMP_HY4_ON"] == "1"
+    qwen4_on = os.environ["STRATA_COMP_QWEN4_ON"] == "1"
 
     folder_name = f"{version}-linux-x86_64-hip-{variant}"
     build_id = f"{source_rev}+nix-rocm"
@@ -80,7 +86,14 @@ stdenvNoCC.mkDerivation {
                 digest.update(block)
         return digest.hexdigest()
 
-    def write_manifest(pkg_dir: Path, component_id: str, entrypoint: str, *, shape: str = "") -> None:
+    def write_manifest(
+        pkg_dir: Path,
+        component_id: str,
+        entrypoint: str,
+        *,
+        shape: str = "",
+        features: list[str] | None = None,
+    ) -> None:
         files_rel = []
         for path in sorted(pkg_dir.rglob("*")):
             if path.is_symlink() or not path.is_file():
@@ -118,7 +131,11 @@ stdenvNoCC.mkDerivation {
         }
         if shape:
             manifest["shape"] = shape
+        if features:
+            manifest["features"] = list(features)
         (pkg_dir / ec.MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+
+    lt_ver = hipblaslt_tuning.version_from_header(rocm_env) if hipblaslt_on else None
 
     main_dir = out_root / "engine" / folder_name
     build_json = {
@@ -132,10 +149,8 @@ stdenvNoCC.mkDerivation {
         "vision_gpu": "strata-vision-hip",
         "vision_archs": archs,
     }
-    if hipblaslt_on:
-        lt_ver = hipblaslt_tuning.version_from_header(rocm_env)
-        if lt_ver is not None:
-            build_json["hipblaslt_version"] = lt_ver
+    if lt_ver is not None:
+        build_json["hipblaslt_version"] = lt_ver
     (main_dir / "BUILD.json").write_text(json.dumps(build_json, indent=1) + "\n", encoding="utf-8")
     write_manifest(main_dir, ec.COMPONENT_ID, "strata")
     ec.verify(ec.read_manifest(main_dir, ec.COMPONENT_ID), full=True)
@@ -143,6 +158,31 @@ stdenvNoCC.mkDerivation {
         problems = hipblaslt_tuning.check_stage(main_dir, archs)
         if problems:
             raise SystemExit("hipblaslt stage check failed:\n" + "\n".join(problems))
+
+    if qwen4_on:
+        q4_comp_id = shape_engine.component_id("q4_lite")
+        q4_dir = out_root / "shapes" / "q4_lite" / "engine" / folder_name
+        q4_build = {
+            "version": version,
+            "source": f"nix-rocm {source_rev}",
+            "variant": variant,
+            "archs": archs,
+            "portable": portable,
+            "shape": "q4_lite",
+            "vision": "gpu",
+            "vision_cpu": "strata-vision",
+            "vision_gpu": "strata-vision-hip",
+            "vision_archs": archs,
+        }
+        if lt_ver is not None:
+            q4_build["hipblaslt_version"] = lt_ver
+        (q4_dir / "BUILD.json").write_text(json.dumps(q4_build, indent=1) + "\n", encoding="utf-8")
+        write_manifest(q4_dir, q4_comp_id, "strata", shape="q4_lite", features=["strata_on_main"])
+        ec.verify(ec.read_manifest(q4_dir, q4_comp_id), full=True)
+        if hipblaslt_on and "hipblaslt_version" in q4_build:
+            problems = hipblaslt_tuning.check_stage(q4_dir, archs)
+            if problems:
+                raise SystemExit("hipblaslt stage check failed (q4_lite):\n" + "\n".join(problems))
 
     shapes_enabled = []
     if inkling_on:
@@ -192,6 +232,14 @@ stdenvNoCC.mkDerivation {
       install -m755 "${strataEngine}/bin/strata-hy4" "$hy4_dir/strata-hy4"
     ''}
 
+    ${lib.optionalString enableQwen4 ''
+      q4_dir="$comp_root/shapes/q4_lite/engine/$pkg_name"
+      mkdir -p "$q4_dir"
+      install -m755 "${strataEngineQ4Lite}/bin/strata" "$q4_dir/strata"
+      install -m755 "${strataVision}/bin/strata-vision" "$q4_dir/strata-vision"
+      install -m755 "${strataVisionHip}/bin/strata-vision-hip" "$q4_dir/strata-vision-hip"
+    ''}
+
     python3 "$stageScriptPath"
 
     runHook postInstall
@@ -219,6 +267,12 @@ stdenvNoCC.mkDerivation {
     if os.environ["STRATA_COMP_HY4_ON"] == "1":
         hy4_dir = root / "shapes" / "hy4" / "engine" / folder
         ec.verify(ec.read_manifest(hy4_dir, shape_engine.component_id("hy4")), full=True)
+
+    if os.environ["STRATA_COMP_QWEN4_ON"] == "1":
+        q4_dir = root / "shapes" / "q4_lite" / "engine" / folder
+        comp = ec.read_manifest(q4_dir, shape_engine.component_id("q4_lite"))
+        ec.verify(comp, full=True)
+        assert "strata_on_main" in (comp.raw.get("features") or []), "missing strata_on_main feature"
     PY
 
     runHook postInstallCheck
