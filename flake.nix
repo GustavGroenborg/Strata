@@ -180,8 +180,21 @@
             STRATA_COMPONENTS_DIR="${strata.components}/share/strata/components" \
             ENG_JSON="$eng_json" \
             "${strata.pythonEnv}/bin/python3" - <<'PY'
-          import json, os
+          import json, os, sys
+          import zstandard
           from strata_control import qwen4_family
+
+          _ = zstandard.ZstdDecompressor()
+          tools_dir = "${strata}/share/strata/terminal/tools"
+          sys.path.insert(0, tools_dir)
+          from _paths import add_gguf_py
+          add_gguf_py()
+          import gguf
+          gguf_root = "${strata}/share/strata/terminal/third_party/strata-gguf-py"
+          assert os.path.realpath(gguf.__file__).startswith(os.path.realpath(gguf_root) + os.sep), (
+              f"unexpected gguf location: {gguf.__file__}"
+          )
+          print("zstandard and gguf checks passed:", zstandard.__version__, gguf.__file__)
 
           data = json.loads(os.environ["ENG_JSON"])
           shapes = {row["shape"]: row for row in data.get("shapes") or []}

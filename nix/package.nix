@@ -34,6 +34,7 @@ let
       idna
       urllib3
       markupsafe
+      zstandard
     ])
     ++ lib.optional enableMonitor ps.textual
   );
@@ -44,14 +45,18 @@ stdenvNoCC.mkDerivation {
 
   src = lib.fileset.toSource {
     root = srcRoot;
-    fileset = lib.fileset.difference (lib.fileset.fileFilter (file: !(file.hasExt "pyc")) (
-      srcRoot + "/terminal"
-    )) (
-      lib.fileset.unions [
-        (lib.fileset.maybeMissing (srcRoot + "/terminal/tests"))
-        (lib.fileset.maybeMissing (srcRoot + "/terminal/tools/vision"))
-      ]
-    );
+    fileset = lib.fileset.unions [
+      (lib.fileset.difference
+        (lib.fileset.fileFilter (file: !(file.hasExt "pyc")) (srcRoot + "/terminal"))
+        (lib.fileset.unions [
+          (lib.fileset.maybeMissing (srcRoot + "/terminal/tests"))
+          (lib.fileset.maybeMissing (srcRoot + "/terminal/tools/vision"))
+        ])
+      )
+      (lib.fileset.fileFilter (file: !(file.hasExt "pyc")) (
+        srcRoot + "/engine/third_party/strata-gguf-py"
+      ))
+    ];
   };
 
   dontConfigure = true;
@@ -86,6 +91,9 @@ stdenvNoCC.mkDerivation {
     mkdir -p "$out/bin" "$out/share/strata"
     cp -r terminal "$out/share/strata/terminal"
     chmod -R u+w "$out/share/strata/terminal"
+    mkdir -p "$out/share/strata/terminal/third_party"
+    cp -r engine/third_party/strata-gguf-py "$out/share/strata/terminal/third_party/strata-gguf-py"
+    chmod -R u+w "$out/share/strata/terminal/third_party/strata-gguf-py"
     printf '%s\n' "${engineVersion}" > "$out/share/strata/terminal/VERSION"
     chmod 0755 "$out/share/strata/terminal/bin/strata"
 
